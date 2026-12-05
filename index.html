@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Desen Studio Preview</title>
+  <style>
+    :root { --bg: #f4f1ec; --card: #fff; --line: #e3ddd3; --text: #2a2622; --muted: #7b736a; --accent: #b5652b; --err: #c8412e; color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; padding: 16px; }
+    .box { width: min(380px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px 24px; }
+    h1 { font-size: 19px; margin: 0 0 4px; } h1 span { color: var(--accent); }
+    p { color: var(--muted); margin: 0 0 18px; font-size: 13.5px; }
+    input { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+    button, a.btn { display: block; width: 100%; margin-top: 10px; padding: 10px; border: 0; border-radius: 9px; background: var(--accent); color: #fff; font: 600 14px system-ui, sans-serif; cursor: pointer; text-align: center; text-decoration: none; }
+    a.btn.alt { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .err { color: var(--err); font-size: 13px; min-height: 1.4em; margin-top: 8px; }
+    .lock { display: block; margin-top: 16px; text-align: center; color: var(--muted); font-size: 12.5px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <h1><span>◈</span> Desen Studio preview</h1>
+    <form id="login" hidden>
+      <p>Private preview for collaborators. Enter the password you were given.</p>
+      <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus required />
+      <button type="submit" id="go">Open preview</button>
+      <div class="err" id="err"></div>
+    </form>
+    <div id="apps" hidden>
+      <p>Unlocked on this device.</p>
+      <a class="btn" href="client/">Customer app</a>
+      <a class="btn alt" href="admin/">Workshop admin</a>
+      <a class="lock" href="#" id="lock">Lock this device</a>
+    </div>
+    <p id="unsupported" hidden>This browser can't open the preview (it needs service workers and Web Crypto). Try a current Chrome, Firefox or Safari, outside private browsing.</p>
+  </main>
+  <script>
+    const DB = 'desen-preview', STORE = 'k';
+    const $ = (id) => document.getElementById(id);
+    const idb = (fn) => new Promise((res, rej) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => { const t = r.result.transaction(STORE, 'readwrite'); const q = fn(t.objectStore(STORE)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); };
+      r.onerror = () => rej(r.error);
+    });
+    const params = new URLSearchParams(location.search);
+    const next = params.get('next');
+
+    async function manifest() { return (await fetch('manifest.json', { cache: 'no-store' })).json(); }
+    async function ready() {
+      const reg = await navigator.serviceWorker.register('sw.js', { scope: './' });
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 1500); });
+      return reg;
+    }
+    function enter() {
+      if (next && !next.startsWith('/') && !next.includes('//')) location.replace(next);
+      else { $('login').hidden = true; $('apps').hidden = false; }
+    }
+
+    async function start() {
+      if (!('serviceWorker' in navigator) || !crypto.subtle || !window.indexedDB) { $('unsupported').hidden = false; return; }
+      try {
+        const [saved, m] = await Promise.all([idb((s) => s.get('key')), manifest()]);
+        if (saved && saved.keyId === m.keyId) { await ready(); return enter(); }
+      } catch {}
+      $('login').hidden = false;
+    }
+
+    $('login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('err').textContent = ''; $('go').disabled = true; $('go').textContent = 'Checking…';
+      try {
+        const m = await manifest();
+        const enc = new TextEncoder();
+        const base = await crypto.subtle.importKey('raw', enc.encode($('pw').value), 'PBKDF2', false, ['deriveKey']);
+        const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: Uint8Array.from(atob(m.kdfSalt), (c) => c.charCodeAt(0)), iterations: m.iterations, hash: 'SHA-256' },
+          base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        const chk = Uint8Array.from(atob(m.check), (c) => c.charCodeAt(0));
+        const plain = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: chk.slice(0, 12) }, key, chk.slice(12)));
+        if (plain !== 'desen-ok') throw new Error();
+        await idb((s) => s.put({ key, keyId: m.keyId }, 'key'));
+        await ready();
+        enter();
+      } catch {
+        $('err').textContent = 'Wrong password.';
+      } finally { $('go').disabled = false; $('go').textContent = 'Open preview'; }
+    });
+    $('lock').addEventListener('click', async (e) => { e.preventDefault(); await idb((s) => s.delete('key')); location.replace('./'); });
+    start();
+  </script>
+</body>
+</html>
