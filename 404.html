@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Desen Studio Preview</title>
+<script>
+  // First visit to a deep link (no service worker yet): go through the login page.
+  const BASE = '/desen-preview/';
+  const rel = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : '';
+  location.replace(BASE + '?next=' + encodeURIComponent(rel + location.search + location.hash));
+</script>
